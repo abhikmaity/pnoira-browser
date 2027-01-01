@@ -5,5 +5,13 @@ edition = "2021"
 description = "PNOIRA desktop browser — Rust and Chromium Embedded Framework"
 license = "MIT"
 
+[lib]
+name = "pnoira"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "pnoira-compat"
+path = "src/main.rs"
+
 [dependencies]
 cef = "=158.1.1"
