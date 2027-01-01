@@ -1,0 +1,9 @@
+[package]
+name = "pnoira"
+version = "0.1.0"
+edition = "2021"
+description = "PNOIRA desktop browser — Rust and Chromium Embedded Framework"
+license = "MIT"
+
+[dependencies]
+cef = "=158.1.1"
