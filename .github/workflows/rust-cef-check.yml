@@ -1,0 +1,40 @@
+name: Rust CEF compatibility spike
+
+on:
+  push:
+    branches: [rust-cef-foundation]
+    paths:
+      - "native/**"
+      - ".github/workflows/rust-cef-check.yml"
+  pull_request:
+    branches: [rust-cef-foundation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    name: Windows x64 Rust + CEF dependency check
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
+
+      - name: Check formatting
+        working-directory: native/pnoira
+        run: cargo fmt --all -- --check
+
+      - name: Compile Rust and CEF bindings
+        working-directory: native/pnoira
+        run: cargo check --target x86_64-pc-windows-msvc --verbose
+
+      - name: Run Rust tests
+        working-directory: native/pnoira
+        run: cargo test --target x86_64-pc-windows-msvc --verbose
