@@ -1,0 +1,4 @@
+const{contextBridge,ipcRenderer}=require('electron');
+contextBridge.exposeInMainWorld('pnoira',Object.freeze({
+listTabs:()=>ipcRenderer.invoke('tabs:list'),newTab:url=>ipcRenderer.invoke('tabs:new',url),activateTab:id=>ipcRenderer.invoke('tabs:activate',id),closeTab:id=>ipcRenderer.invoke('tabs:close',id),duplicateTab:id=>ipcRenderer.invoke('tabs:duplicate',id),navigate:value=>ipcRenderer.invoke('navigation:go',value),back:()=>ipcRenderer.invoke('navigation:back'),forward:()=>ipcRenderer.invoke('navigation:forward'),reload:()=>ipcRenderer.invoke('navigation:reload'),onTabsChanged:cb=>{const f=(_e,d)=>cb(d);ipcRenderer.on('tabs:changed',f);return()=>ipcRenderer.removeListener('tabs:changed',f)},onNavigationState:cb=>{const f=(_e,d)=>cb(d);ipcRenderer.on('navigation:state',f);return()=>ipcRenderer.removeListener('navigation:state',f)}
+}));
