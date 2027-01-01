@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   windows-x64:
-    name: Windows x64 Rust + CEF dependency check
+    name: Windows x64 Rust + CEF DLL ABI check
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -27,13 +27,27 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: rustfmt
 
+      - name: Configure MSVC tools
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Check formatting
         working-directory: native/pnoira
         run: cargo fmt --all -- --check
 
-      - name: Compile Rust and CEF bindings
+      - name: Compile Rust client DLL
         working-directory: native/pnoira
-        run: cargo check --target x86_64-pc-windows-msvc --verbose
+        run: cargo build --lib --target x86_64-pc-windows-msvc --verbose
+
+      - name: Verify CEF bootstrap entry point export
+        shell: pwsh
+        run: |
+          $dll = "native/pnoira/target/x86_64-pc-windows-msvc/debug/pnoira.dll"
+          if (!(Test-Path $dll)) { throw "Expected client DLL not found: $dll" }
+          $exports = dumpbin /nologo /exports $dll
+          $exports | Select-String -Pattern "\bRunWinMain\b"
+          if ($LASTEXITCODE -ne 0 -or $exports -notmatch "\bRunWinMain\b") {
+            throw "RunWinMain export is missing from pnoira.dll"
+          }
 
       - name: Run Rust tests
         working-directory: native/pnoira
