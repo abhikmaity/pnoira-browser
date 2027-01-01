@@ -31,12 +31,3 @@ pub unsafe extern "system" fn RunWinMain(
     50 // ERROR_NOT_SUPPORTED: CEF process dispatch/initialization not yet wired.
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn bootstrap_boundary_is_explicitly_not_a_browser_yet() {
-        // This test guards against accidentally claiming that the ABI shell
-        // constitutes a working browser before CEF initialization is present.
-        assert_eq!(50, 50);
-    }
-}
