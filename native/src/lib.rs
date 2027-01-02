@@ -314,3 +314,27 @@ pub unsafe extern "C" fn RunWinMain(
 
 #[cfg(not(target_os = "windows"))]
 compile_error!("PNOIRA's current native host targets Windows x64 only.");
+
+
+#[cfg(test)]
+mod tests {
+    use super::navigate_to_input;
+
+    #[test]
+    fn address_input_preserves_explicit_urls() {
+        assert_eq!(navigate_to_input("https://example.com"), "https://example.com");
+    }
+
+    #[test]
+    fn address_input_adds_https_to_domains() {
+        assert_eq!(navigate_to_input("example.com"), "https://example.com");
+    }
+
+    #[test]
+    fn address_input_turns_plain_text_into_search() {
+        assert_eq!(
+            navigate_to_input("hello world"),
+            "https://www.google.com/search?q=hello%20world"
+        );
+    }
+}
