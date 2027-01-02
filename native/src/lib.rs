@@ -350,7 +350,7 @@ wrap_life_span_handler! {
             let all_closed = if let Some(browser) = browser {
                 BROWSERS.with(|registry| registry.borrow_mut().remove(browser))
             } else {
-                BROWSERS.with(|registry| registry.borrow().browsers.is_empty())
+                BROWSERS.with(|registry| registry.borrow().entries.is_empty())
             };
             if all_closed { quit_message_loop(); }
         }
