@@ -811,7 +811,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pnoira-cef-smoke"
+name = "pnoira"
 version = "0.1.0"
 dependencies = [
  "cef",
