@@ -5,5 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-# Exact CEF binding release; Cargo.lock will pin all transitive dependencies.
-cef = { version = "=158.1.1+158.0.7", features = ["build-util", "sandbox"] }
+# Exact binding release from the supported CEF 156 extended branch.
+cef = { version = "=156.7.0+156.0.31", features = ["build-util", "sandbox"] }
