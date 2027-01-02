@@ -251,7 +251,7 @@ wrap_browser_process_handler! {
                 ..Default::default()
             }
             .set_as_child(
-                std::mem::transmute(content_hwnd),
+                unsafe { std::mem::transmute(content_hwnd) },
                 &Rect { x: 0, y: 0, width: 1180, height: 726 },
             );
             let browser_settings = BrowserSettings::default();
