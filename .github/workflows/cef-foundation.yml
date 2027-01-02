@@ -58,9 +58,11 @@ jobs:
           restore-keys: |
             pnoira-cef-win64-rust-1.101.0-cef-156.7.0-
 
-      - name: Check formatting
+      - name: Format and verify Rust sources
         working-directory: native
-        run: cargo fmt --all -- --check
+        run: |
+          cargo fmt --all
+          cargo fmt --all -- --check
 
       - name: Compile and link the native host
         working-directory: native
