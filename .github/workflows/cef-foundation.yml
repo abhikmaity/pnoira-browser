@@ -1,0 +1,78 @@
+name: PNOIRA Rust + CEF foundation
+
+on:
+  push:
+    branches: [pnoira-rust-cef-clean]
+    paths:
+      - "native/**"
+      - "rust-toolchain.toml"
+      - ".github/workflows/cef-foundation.yml"
+  pull_request:
+    branches: [pnoira-rust-cef-clean]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pnoira-cef-foundation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-x64:
+    name: Windows x64 — Rust + CEF compile/link
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
+
+      - name: Verify toolchain
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          cmake --version
+          cl
+
+      - name: Cache Cargo and CEF build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/target
+          key: pnoira-cef-win64-rust-1.101.0-cef-158.1.1-${{ hashFiles('native/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: |
+            pnoira-cef-win64-rust-1.101.0-cef-158.1.1-
+
+      - name: Generate initial dependency lock
+        working-directory: native
+        run: cargo generate-lockfile
+
+      - name: Check formatting
+        working-directory: native
+        run: cargo fmt --all -- --check
+
+      - name: Compile and link against CEF
+        working-directory: native
+        run: cargo build --locked --verbose
+
+      - name: Run Rust tests
+        working-directory: native
+        run: cargo test --locked --verbose
+
+      - name: Upload generated lockfile for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: pnoira-cef-cargo-lock
+          path: native/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
