@@ -44,4 +44,12 @@ A successful process smoke test is not proof of visual rendering or a completed 
 
 ## Stage 2 acceptance status
 
-Pending Windows CI. Do not mark this stage complete until the build, packaging, ABI check and launch smoke test pass. A local visual confirmation is still required for full acceptance.
+### Automated checks — passed
+
+GitHub Actions run [#14](https://github.com/abhikmaity/pnoira-browser/actions/runs/53270766791) passed on Windows x64. Formatting, compilation/linking, Rust tests, CEF packaging, file/export verification, process smoke-launch and artifact upload all passed.
+
+Artifact: `pnoira-windows-x64-cef-smoke` (196,092,432 bytes; expires 2027-01-09). SHA-256: `14f85a1a4d1c310a2c94d69c2315d7dbe52e1cf14b128b288bf825ebf64cdccb`.
+
+### Remaining acceptance check — local visual run
+
+The CI smoke test proves that the bootstrap process remained alive for ten seconds. It does not prove that a visible browser window appeared or that the HTTPS page rendered. Stage 2 is therefore **automated checks passed; local visual confirmation pending**. Do not mark the stage fully complete until a user runs the artifact on Windows and confirms the window and page.
