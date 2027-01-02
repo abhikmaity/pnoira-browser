@@ -34,6 +34,11 @@ jobs:
           components: rustfmt, clippy
           targets: x86_64-pc-windows-msvc
 
+      - name: Initialize MSVC build environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Verify toolchain
         shell: pwsh
         run: |
@@ -49,9 +54,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             native/target
-          key: pnoira-cef-win64-rust-1.101.0-cef-158.1.1-${{ hashFiles('native/Cargo.toml', 'rust-toolchain.toml') }}
+          key: pnoira-cef-win64-rust-1.101.0-cef-156.7.0-${{ hashFiles('native/Cargo.toml', 'rust-toolchain.toml') }}
           restore-keys: |
-            pnoira-cef-win64-rust-1.101.0-cef-158.1.1-
+            pnoira-cef-win64-rust-1.101.0-cef-156.7.0-
 
       - name: Generate initial dependency lock
         working-directory: native
