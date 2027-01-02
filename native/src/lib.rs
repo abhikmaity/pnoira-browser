@@ -211,7 +211,7 @@ unsafe extern "system" fn window_proc(
                 let mut rect = std::mem::zeroed();
                 if GetClientRect(content, &mut rect) != 0 {
                     let hosts = BROWSERS.with(|registry| registry.borrow().hosts());
-                    for host in hosts {
+                    for &host in &hosts {
                         MoveWindow(host, 0, 0, rect.right - rect.left, rect.bottom - rect.top, 1);
                         let child = GetWindow(host, GW_CHILD);
                         if !child.is_null() { MoveWindow(child, 0, 0, rect.right - rect.left, rect.bottom - rect.top, 1); }
