@@ -25,6 +25,7 @@ const ID_FORWARD: usize = 1002;
 const ID_RELOAD: usize = 1003;
 const ID_ADDRESS: usize = 1004;
 const ID_GO: usize = 1005;
+const ID_NEW_TAB: usize = 1006;
 const TABBAR_HEIGHT: i32 = 38;
 const TOOLBAR_HEIGHT: i32 = 54;
 const CONTENT_TOP: i32 = TABBAR_HEIGHT + TOOLBAR_HEIGHT;
@@ -42,42 +43,53 @@ static CONTENT_HWND: AtomicIsize = AtomicIsize::new(0);
 static ADDRESS_HWND: AtomicIsize = AtomicIsize::new(0);
 static TAB_TITLE_HWND: AtomicIsize = AtomicIsize::new(0);
 
+#[derive(Clone)]
+struct BrowserEntry {
+    browser: Browser,
+    host: HWND,
+}
+
 #[derive(Default)]
 struct BrowserRegistry {
-    browsers: Vec<Browser>,
+    entries: Vec<BrowserEntry>,
     selected: usize,
 }
 
 impl BrowserRegistry {
-    fn insert(&mut self, browser: Browser) {
-        self.browsers.push(browser);
-        self.selected = self.browsers.len().saturating_sub(1);
+    fn insert(&mut self, browser: Browser, host: HWND) {
+        for entry in &self.entries { unsafe { ShowWindow(entry.host, 0); } }
+        self.entries.push(BrowserEntry { browser, host });
+        self.selected = self.entries.len().saturating_sub(1);
+        unsafe { ShowWindow(host, SW_SHOW); }
     }
 
     fn selected(&self) -> Option<Browser> {
-        self.browsers.get(self.selected).cloned()
+        self.entries.get(self.selected).map(|entry| entry.browser.clone())
     }
 
+    fn all(&self) -> Vec<Browser> { self.entries.iter().map(|entry| entry.browser.clone()).collect() }
+
+    fn hosts(&self) -> Vec<HWND> { self.entries.iter().map(|entry| entry.host).collect() }
+
     fn remove(&mut self, browser: &mut Browser) -> bool {
-        let Some(index) = self.browsers.iter().position(|item| item.is_same(Some(browser)) != 0) else {
-            return self.browsers.is_empty();
+        let Some(index) = self.entries.iter().position(|entry| entry.browser.is_same(Some(browser)) != 0) else {
+            return self.entries.is_empty();
         };
-        self.browsers.remove(index);
-        if self.browsers.is_empty() {
-            self.selected = 0;
-            true
-        } else {
+        let removed = self.entries.remove(index);
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(removed.host); }
+        if self.entries.is_empty() { self.selected = 0; true } else {
             if index < self.selected { self.selected -= 1; }
-            else if self.selected >= self.browsers.len() { self.selected = self.browsers.len() - 1; }
+            else if self.selected >= self.entries.len() { self.selected = self.entries.len() - 1; }
+            let host = self.entries[self.selected].host;
+            unsafe { ShowWindow(host, SW_SHOW); }
             false
         }
     }
-
-    fn all(&self) -> Vec<Browser> { self.browsers.clone() }
 }
 
 thread_local! {
     static BROWSERS: RefCell<BrowserRegistry> = RefCell::new(BrowserRegistry::default());
+    static PENDING_HOSTS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
 }
 
 fn wide(value: &str) -> Vec<u16> {
@@ -104,6 +116,33 @@ fn navigate_to_input(input: &str) -> String {
         }
     }
     format!("https://www.google.com/search?q={encoded}")
+}
+
+fn create_cef_browser(host: HWND, start: &str) -> bool {
+    if host.is_null() { return false; }
+    let url = CefString::from(start);
+    let window_info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
+        .set_as_child(unsafe { std::mem::transmute(host) }, &Rect { x: 0, y: 0, width: 1180, height: 686 });
+    let settings = BrowserSettings::default();
+    PENDING_HOSTS.with(|pending| pending.borrow_mut().push(host));
+    let mut client = PnoiraClient::new();
+    let created = browser_host_create_browser(Some(&window_info), Some(&mut client), Some(&url), Some(&settings), None, None);
+    if created == 0 {
+        PENDING_HOSTS.with(|pending| { pending.borrow_mut().retain(|item| *item != host); });
+        return false;
+    }
+    true
+}
+
+fn create_additional_tab() {
+    let parent = CONTENT_HWND.load(Ordering::Relaxed) as HWND;
+    if parent.is_null() { return; }
+    unsafe {
+        let host = CreateWindowExW(0, wide("STATIC").as_ptr(), wide("").as_ptr(),
+            WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            0, 0, 1180, 686, parent, null_mut(), GetModuleHandleW(null_mut()), null_mut());
+        if !host.is_null() { let _ = create_cef_browser(host, "about:blank"); }
+    }
 }
 
 fn navigate_from_address() {
@@ -154,6 +193,7 @@ unsafe extern "system" fn window_proc(
                     }
                 }),
                 ID_GO => navigate_from_address(),
+                ID_NEW_TAB => create_additional_tab(),
                 _ => {}
             }
             0
@@ -168,11 +208,17 @@ unsafe extern "system" fn window_proc(
             }
             if !content.is_null() {
                 MoveWindow(content, 0, CONTENT_TOP, width, (height - CONTENT_TOP).max(1), 1);
-                let child = GetWindow(content, GW_CHILD);
-                if !child.is_null() {
-                    let mut rect = std::mem::zeroed();
-                    if GetClientRect(content, &mut rect) != 0 {
-                        MoveWindow(child, 0, 0, rect.right - rect.left, rect.bottom - rect.top, 1);
+                let mut rect = std::mem::zeroed();
+                if GetClientRect(content, &mut rect) != 0 {
+                    let hosts = BROWSERS.with(|registry| registry.borrow().hosts());
+                    for host in hosts {
+                        MoveWindow(host, 0, 0, rect.right - rect.left, rect.bottom - rect.top, 1);
+                        let child = GetWindow(host, GW_CHILD);
+                        if !child.is_null() { MoveWindow(child, 0, 0, rect.right - rect.left, rect.bottom - rect.top, 1); }
+                    }
+                    if hosts.is_empty() {
+                        let child = GetWindow(content, GW_CHILD);
+                        if !child.is_null() { MoveWindow(child, 0, 0, rect.right - rect.left, rect.bottom - rect.top, 1); }
                     }
                 }
             }
@@ -272,6 +318,7 @@ fn create_main_window() -> Option<HWND> {
             let _ = SetWindowTheme(control, theme.as_ptr(), null());
         }
         create_control(hwnd, "BUTTON", "Go", BS_PUSHBUTTON as u32, ID_GO, 980, TABBAR_HEIGHT + 10, 54);
+        create_control(hwnd, "BUTTON", "+", BS_PUSHBUTTON as u32, ID_NEW_TAB, 336, 5, 30);
 
         let content_class = wide("STATIC");
         let content = CreateWindowExW(
@@ -291,7 +338,11 @@ wrap_life_span_handler! {
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(browser) = browser {
-                BROWSERS.with(|registry| registry.borrow_mut().insert(browser.clone()));
+                let host = PENDING_HOSTS.with(|pending| {
+                    let mut pending = pending.borrow_mut();
+                    if pending.is_empty() { null_mut() } else { pending.remove(0) }
+                });
+                if !host.is_null() { BROWSERS.with(|registry| registry.borrow_mut().insert(browser.clone(), host)); }
             }
         }
 
@@ -345,28 +396,7 @@ wrap_browser_process_handler! {
                 quit_message_loop();
                 return;
             };
-            let window_info = WindowInfo {
-                runtime_style: RuntimeStyle::ALLOY,
-                ..Default::default()
-            }
-            .set_as_child(
-                unsafe { std::mem::transmute(content_hwnd) },
-                &Rect { x: 0, y: 0, width: 1180, height: 686 },
-            );
-            let browser_settings = BrowserSettings::default();
-            let start_url = CefString::from("https://example.com/");
-            let mut client = PnoiraClient::new();
-            let created = browser_host_create_browser(
-                Some(&window_info),
-                Some(&mut client),
-                Some(&start_url),
-                Some(&browser_settings),
-                None,
-                None,
-            );
-            if created == 0 {
-                quit_message_loop();
-            }
+            if !create_cef_browser(content_hwnd, "https://example.com/") { quit_message_loop(); }
         }
     }
 }
