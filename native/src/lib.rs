@@ -30,8 +30,13 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            let window_info = WindowInfo::default()
-                .set_as_popup(Default::default(), "PNOIRA Browser");
+            let window_info = WindowInfo {
+                // CEF DEFAULT uses Chromium browser chrome. PNOIRA owns its
+                // navigation UI, so use the Alloy runtime style instead.
+                runtime_style: RuntimeStyle::ALLOY,
+                ..Default::default()
+            }
+            .set_as_popup(Default::default(), "PNOIRA Browser");
             let browser_settings = BrowserSettings::default();
             let start_url = CefString::from("https://example.com/");
             let mut client = PnoiraClient::new();
