@@ -38,6 +38,7 @@ static CHROME_BRUSH: AtomicIsize = AtomicIsize::new(0);
 
 static CONTENT_HWND: AtomicIsize = AtomicIsize::new(0);
 static ADDRESS_HWND: AtomicIsize = AtomicIsize::new(0);
+static TAB_TITLE_HWND: AtomicIsize = AtomicIsize::new(0);
 
 thread_local! {
     static ACTIVE_BROWSER: RefCell<Option<Browser>> = const { RefCell::new(None) };
@@ -224,7 +225,8 @@ fn create_main_window() -> Option<HWND> {
         let dark: i32 = 1;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, std::mem::size_of_val(&dark) as u32);
         create_control(hwnd, "STATIC", "PNOIRA", 0, 0, 18, 8, 72);
-        create_control(hwnd, "STATIC", "Example Domain", 0, 0, 106, 5, 218);
+        let tab_title = create_control(hwnd, "STATIC", "New Tab", 0, 0, 106, 5, 218);
+        TAB_TITLE_HWND.store(tab_title as isize, Ordering::Relaxed);
         create_control(hwnd, "BUTTON", "‹", BS_PUSHBUTTON as u32, ID_BACK, 12, TABBAR_HEIGHT + 10, 34);
         create_control(hwnd, "BUTTON", "›", BS_PUSHBUTTON as u32, ID_FORWARD, 50, TABBAR_HEIGHT + 10, 34);
         create_control(hwnd, "BUTTON", "↻", BS_PUSHBUTTON as u32, ID_RELOAD, 88, TABBAR_HEIGHT + 10, 34);
@@ -265,10 +267,30 @@ wrap_life_span_handler! {
     }
 }
 
+wrap_display_handler! {
+    struct PnoiraDisplayHandler;
+
+    impl DisplayHandler {
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            let hwnd = TAB_TITLE_HWND.load(Ordering::Relaxed) as HWND;
+            if hwnd.is_null() {
+                return;
+            }
+            let text = title.map(|value| value.to_string()).filter(|value| !value.trim().is_empty()).unwrap_or_else(|| "New Tab".to_owned());
+            let title_wide = wide(&text);
+            unsafe { SetWindowTextW(hwnd, title_wide.as_ptr()); }
+        }
+    }
+}
+
 wrap_client! {
     struct PnoiraClient;
 
     impl Client {
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(PnoiraDisplayHandler::new())
+        }
+
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(PnoiraLifeSpanHandler::new())
         }
