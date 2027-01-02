@@ -4,9 +4,10 @@ use cef::*;
 use std::{cell::RefCell, ffi::c_void, ptr::{null, null_mut}, sync::atomic::{AtomicIsize, Ordering}};
 use windows_sys::Win32::{
     Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
-    Graphics::Gdi::COLOR_WINDOW,
+    Graphics::Gdi::{CreateSolidBrush, COLOR_WINDOW},
+    Graphics::Dwm::DwmSetWindowAttribute,
     System::LibraryLoader::GetModuleHandleW,
-    UI::WindowsAndMessaging::{
+    UI::{Controls::SetWindowTheme, WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW,
         GetWindow, LoadCursorW, MoveWindow, PostQuitMessage, RegisterClassW, SendMessageW,
         SetWindowTextW, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
@@ -14,7 +15,7 @@ use windows_sys::Win32::{
         WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SIZE, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN,
         WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, ES_AUTOHSCROLL,
         BS_PUSHBUTTON,
-    },
+    }},
 };
 
 const ID_BACK: usize = 1001;
@@ -22,7 +23,11 @@ const ID_FORWARD: usize = 1002;
 const ID_RELOAD: usize = 1003;
 const ID_ADDRESS: usize = 1004;
 const ID_GO: usize = 1005;
-const TOOLBAR_HEIGHT: i32 = 54;
+const TOOLBAR_HEIGHT: i32 = 58;
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+const CHROME_BG: u32 = 0x001B_1B_19;
+const CHROME_TEXT: u32 = 0x00F5_F5_F5;
+static CHROME_BRUSH: AtomicIsize = AtomicIsize::new(0);
 
 static CONTENT_HWND: AtomicIsize = AtomicIsize::new(0);
 static ADDRESS_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -141,6 +146,12 @@ unsafe extern "system" fn window_proc(
             PostQuitMessage(0);
             0
         }
+        0x0133 => {
+            let brush = CHROME_BRUSH.load(Ordering::Relaxed) as _;
+            windows_sys::Win32::Graphics::Gdi::SetTextColor(wparam as _, CHROME_TEXT);
+            windows_sys::Win32::Graphics::Gdi::SetBkColor(wparam as _, CHROME_BG);
+            brush
+        }
         _ => DefWindowProcW(hwnd, message, wparam, lparam),
     }
 }
@@ -166,6 +177,8 @@ fn create_main_window() -> Option<HWND> {
         let instance = GetModuleHandleW(null_mut());
         let class_name = wide("PNOIRA_NATIVE_WINDOW");
         let window_title = wide("PNOIRA Browser");
+        let brush = CreateSolidBrush(CHROME_BG);
+        CHROME_BRUSH.store(brush as isize, Ordering::Relaxed);
         let class = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(window_proc),
@@ -174,7 +187,7 @@ fn create_main_window() -> Option<HWND> {
             hInstance: instance,
             hIcon: null_mut(),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hbrBackground: (COLOR_WINDOW + 1) as _,
+            hbrBackground: brush,
             lpszMenuName: null(),
             lpszClassName: class_name.as_ptr(),
         };
@@ -191,11 +204,17 @@ fn create_main_window() -> Option<HWND> {
             return None;
         }
 
+        let dark: i32 = 1;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, std::mem::size_of_val(&dark) as u32);
         create_control(hwnd, "BUTTON", "‹", BS_PUSHBUTTON as u32, ID_BACK, 10, 12, 34);
         create_control(hwnd, "BUTTON", "›", BS_PUSHBUTTON as u32, ID_FORWARD, 48, 12, 34);
         create_control(hwnd, "BUTTON", "↻", BS_PUSHBUTTON as u32, ID_RELOAD, 86, 12, 34);
         let address = create_control(hwnd, "EDIT", "", WS_BORDER | ES_AUTOHSCROLL as u32, ID_ADDRESS, 132, 12, 820);
         ADDRESS_HWND.store(address as isize, Ordering::Relaxed);
+        let theme = wide("DarkMode_Explorer");
+        for control in [address] {
+            let _ = SetWindowTheme(control, theme.as_ptr(), null());
+        }
         create_control(hwnd, "BUTTON", "Go", BS_PUSHBUTTON as u32, ID_GO, 960, 12, 54);
 
         let content_class = wide("STATIC");
