@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   windows-x64:
-    name: Windows x64 — Rust + CEF compile/link
+    name: Windows x64 — sandboxed CEF host
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -62,10 +62,51 @@ jobs:
         working-directory: native
         run: cargo fmt --all -- --check
 
-      - name: Compile and link against CEF
+      - name: Compile and link the native host
         working-directory: native
         run: cargo build --locked --verbose
 
       - name: Run Rust tests
         working-directory: native
         run: cargo test --locked --verbose
+
+      - name: Package sandboxed CEF runtime
+        working-directory: native
+        run: cargo run --locked --bin package -- target/pnoira-bundle
+
+      - name: Verify bootstrap ABI and runtime files
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $PWD "native/target/pnoira-bundle"
+          $exe = Join-Path $bundle "pnoira.exe"
+          $dll = Join-Path $bundle "pnoira.dll"
+          if (!(Test-Path $exe)) { throw "CEF bootstrap executable missing: $exe" }
+          if (!(Test-Path $dll)) { throw "PNOIRA client DLL missing: $dll" }
+          if (!(Test-Path (Join-Path $bundle "libcef.dll"))) { throw "libcef.dll missing from bundle" }
+          $exports = & dumpbin /exports $dll
+          if ($LASTEXITCODE -ne 0) { throw "dumpbin failed" }
+          if (($exports -join "`n") -notmatch "RunWinMain") { throw "RunWinMain export missing from client DLL" }
+          Write-Host "Bootstrap, client DLL, libcef.dll, and RunWinMain export verified."
+
+      - name: Smoke-launch the sandboxed browser host
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $PWD "native/target/pnoira-bundle"
+          $exe = Join-Path $bundle "pnoira.exe"
+          $process = Start-Process -FilePath $exe -WorkingDirectory $bundle -PassThru
+          Start-Sleep -Seconds 10
+          $process.Refresh()
+          if ($process.HasExited) {
+            throw "PNOIRA exited during startup with code $($process.ExitCode)"
+          }
+          Write-Host "PNOIRA remained running after bootstrap startup."
+          & taskkill.exe /PID $process.Id /T /F | Out-Host
+          if ($LASTEXITCODE -ne 0) { Write-Warning "The smoke-test process tree did not require forced cleanup." }
+
+      - name: Upload Windows CEF bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: pnoira-windows-x64-cef-smoke
+          path: native/target/pnoira-bundle/
+          if-no-files-found: error
+          retention-days: 7
