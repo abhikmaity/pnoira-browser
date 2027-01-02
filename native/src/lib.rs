@@ -23,7 +23,14 @@ const ID_FORWARD: usize = 1002;
 const ID_RELOAD: usize = 1003;
 const ID_ADDRESS: usize = 1004;
 const ID_GO: usize = 1005;
-const TOOLBAR_HEIGHT: i32 = 58;
+const TABBAR_HEIGHT: i32 = 38;
+const TOOLBAR_HEIGHT: i32 = 54;
+const CONTENT_TOP: i32 = TABBAR_HEIGHT + TOOLBAR_HEIGHT;
+const TAB_BG: u32 = 0x0015_15_13;
+const TAB_ACTIVE_BG: u32 = 0x0028_28_25;
+const TAB_TEXT: u32 = 0x00E8_E8_E8;
+static TAB_BRUSH: AtomicIsize = AtomicIsize::new(0);
+static ACTIVE_TAB_BRUSH: AtomicIsize = AtomicIsize::new(0);
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 const CHROME_BG: u32 = 0x001B_1B_19;
 const CHROME_TEXT: u32 = 0x00F5_F5_F5;
@@ -120,10 +127,10 @@ unsafe extern "system" fn window_proc(
             let address = ADDRESS_HWND.load(Ordering::Relaxed) as HWND;
             let content = CONTENT_HWND.load(Ordering::Relaxed) as HWND;
             if !address.is_null() {
-                MoveWindow(address, 132, 12, (width - 222).max(180), 30, 1);
+                MoveWindow(address, 150, TABBAR_HEIGHT + 10, (width - 260).max(180), 32, 1);
             }
             if !content.is_null() {
-                MoveWindow(content, 0, TOOLBAR_HEIGHT, width, (height - TOOLBAR_HEIGHT).max(1), 1);
+                MoveWindow(content, 0, CONTENT_TOP, width, (height - CONTENT_TOP).max(1), 1);
                 let child = GetWindow(content, GW_CHILD);
                 if !child.is_null() {
                     let mut rect = std::mem::zeroed();
@@ -145,6 +152,12 @@ unsafe extern "system" fn window_proc(
         WM_DESTROY => {
             PostQuitMessage(0);
             0
+        }
+        0x0138 => {
+            let brush = TAB_BRUSH.load(Ordering::Relaxed) as _;
+            windows_sys::Win32::Graphics::Gdi::SetTextColor(wparam as _, TAB_TEXT);
+            windows_sys::Win32::Graphics::Gdi::SetBkColor(wparam as _, TAB_BG);
+            brush
         }
         0x0133 => {
             let brush = CHROME_BRUSH.load(Ordering::Relaxed) as _;
@@ -178,7 +191,11 @@ fn create_main_window() -> Option<HWND> {
         let class_name = wide("PNOIRA_NATIVE_WINDOW");
         let window_title = wide("PNOIRA Browser");
         let brush = CreateSolidBrush(CHROME_BG);
+        let tab_brush = CreateSolidBrush(TAB_BG);
+        let active_tab_brush = CreateSolidBrush(TAB_ACTIVE_BG);
         CHROME_BRUSH.store(brush as isize, Ordering::Relaxed);
+        TAB_BRUSH.store(tab_brush as isize, Ordering::Relaxed);
+        ACTIVE_TAB_BRUSH.store(active_tab_brush as isize, Ordering::Relaxed);
         let class = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(window_proc),
@@ -206,22 +223,24 @@ fn create_main_window() -> Option<HWND> {
 
         let dark: i32 = 1;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, std::mem::size_of_val(&dark) as u32);
-        create_control(hwnd, "BUTTON", "‹", BS_PUSHBUTTON as u32, ID_BACK, 10, 12, 34);
-        create_control(hwnd, "BUTTON", "›", BS_PUSHBUTTON as u32, ID_FORWARD, 48, 12, 34);
-        create_control(hwnd, "BUTTON", "↻", BS_PUSHBUTTON as u32, ID_RELOAD, 86, 12, 34);
-        let address = create_control(hwnd, "EDIT", "", WS_BORDER | ES_AUTOHSCROLL as u32, ID_ADDRESS, 132, 12, 820);
+        create_control(hwnd, "STATIC", "PNOIRA", 0, 0, 18, 8, 72);
+        create_control(hwnd, "STATIC", "Example Domain", 0, 0, 106, 5, 218);
+        create_control(hwnd, "BUTTON", "‹", BS_PUSHBUTTON as u32, ID_BACK, 12, TABBAR_HEIGHT + 10, 34);
+        create_control(hwnd, "BUTTON", "›", BS_PUSHBUTTON as u32, ID_FORWARD, 50, TABBAR_HEIGHT + 10, 34);
+        create_control(hwnd, "BUTTON", "↻", BS_PUSHBUTTON as u32, ID_RELOAD, 88, TABBAR_HEIGHT + 10, 34);
+        let address = create_control(hwnd, "EDIT", "", WS_BORDER | ES_AUTOHSCROLL as u32, ID_ADDRESS, 150, TABBAR_HEIGHT + 10, 820);
         ADDRESS_HWND.store(address as isize, Ordering::Relaxed);
         let theme = wide("DarkMode_Explorer");
         for control in [address] {
             let _ = SetWindowTheme(control, theme.as_ptr(), null());
         }
-        create_control(hwnd, "BUTTON", "Go", BS_PUSHBUTTON as u32, ID_GO, 960, 12, 54);
+        create_control(hwnd, "BUTTON", "Go", BS_PUSHBUTTON as u32, ID_GO, 980, TABBAR_HEIGHT + 10, 54);
 
         let content_class = wide("STATIC");
         let content = CreateWindowExW(
             0, content_class.as_ptr(), wide("").as_ptr(),
             WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-            0, TOOLBAR_HEIGHT, 1180, 726, hwnd, null_mut(), instance, null_mut(),
+            0, CONTENT_TOP, 1180, 686, hwnd, null_mut(), instance, null_mut(),
         );
         CONTENT_HWND.store(content as isize, Ordering::Relaxed);
         ShowWindow(hwnd, SW_SHOW);
@@ -271,7 +290,7 @@ wrap_browser_process_handler! {
             }
             .set_as_child(
                 unsafe { std::mem::transmute(content_hwnd) },
-                &Rect { x: 0, y: 0, width: 1180, height: 726 },
+                &Rect { x: 0, y: 0, width: 1180, height: 686 },
             );
             let browser_settings = BrowserSettings::default();
             let start_url = CefString::from("https://example.com/");
