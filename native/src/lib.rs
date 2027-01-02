@@ -26,6 +26,7 @@ const ID_RELOAD: usize = 1003;
 const ID_ADDRESS: usize = 1004;
 const ID_GO: usize = 1005;
 const ID_NEW_TAB: usize = 1006;
+const ID_TAB_BASE: usize = 2000;
 const TABBAR_HEIGHT: i32 = 38;
 const TOOLBAR_HEIGHT: i32 = 54;
 const CONTENT_TOP: i32 = TABBAR_HEIGHT + TOOLBAR_HEIGHT;
@@ -41,12 +42,16 @@ static CHROME_BRUSH: AtomicIsize = AtomicIsize::new(0);
 
 static CONTENT_HWND: AtomicIsize = AtomicIsize::new(0);
 static ADDRESS_HWND: AtomicIsize = AtomicIsize::new(0);
-static TAB_TITLE_HWND: AtomicIsize = AtomicIsize::new(0);
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+static PLUS_TAB_HWND: AtomicIsize = AtomicIsize::new(0);
+static NEXT_TAB_BUTTON_ID: AtomicIsize = AtomicIsize::new(ID_TAB_BASE as isize);
 
 #[derive(Clone)]
 struct BrowserEntry {
     browser: Browser,
     host: HWND,
+    button: HWND,
+    button_id: usize,
 }
 
 #[derive(Default)]
@@ -56,11 +61,31 @@ struct BrowserRegistry {
 }
 
 impl BrowserRegistry {
-    fn insert(&mut self, browser: Browser, host: HWND) {
+    fn insert(&mut self, browser: Browser, host: HWND, button: HWND, button_id: usize) {
         for entry in &self.entries { unsafe { ShowWindow(entry.host, 0); } }
-        self.entries.push(BrowserEntry { browser, host });
+        self.entries.push(BrowserEntry { browser, host, button, button_id });
         self.selected = self.entries.len().saturating_sub(1);
         unsafe { ShowWindow(host, SW_SHOW); }
+        self.layout_buttons();
+    }
+
+    fn select_button(&mut self, button_id: usize) {
+        if let Some(index) = self.entries.iter().position(|entry| entry.button_id == button_id) {
+            self.selected = index;
+            for (i, entry) in self.entries.iter().enumerate() {
+                unsafe { ShowWindow(entry.host, if i == index { SW_SHOW } else { 0 }); }
+            }
+        }
+    }
+
+    fn layout_buttons(&self) {
+        for (index, entry) in self.entries.iter().enumerate() {
+            unsafe { MoveWindow(entry.button, 106 + index as i32 * 154, 5, 146, 28, 1); }
+        }
+        let plus = PLUS_TAB_HWND.load(Ordering::Relaxed) as HWND;
+        if !plus.is_null() {
+            unsafe { MoveWindow(plus, 106 + self.entries.len() as i32 * 154, 5, 30, 28, 1); }
+        }
     }
 
     fn selected(&self) -> Option<Browser> {
@@ -76,12 +101,17 @@ impl BrowserRegistry {
             return self.entries.is_empty();
         };
         let removed = self.entries.remove(index);
-        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(removed.host); }
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(removed.host);
+            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(removed.button);
+        }
         if self.entries.is_empty() { self.selected = 0; true } else {
             if index < self.selected { self.selected -= 1; }
             else if self.selected >= self.entries.len() { self.selected = self.entries.len() - 1; }
-            let host = self.entries[self.selected].host;
-            unsafe { ShowWindow(host, SW_SHOW); }
+            for (i, entry) in self.entries.iter().enumerate() {
+                unsafe { ShowWindow(entry.host, if i == self.selected { SW_SHOW } else { 0 }); }
+            }
+            self.layout_buttons();
             false
         }
     }
@@ -194,6 +224,7 @@ unsafe extern "system" fn window_proc(
                 }),
                 ID_GO => navigate_from_address(),
                 ID_NEW_TAB => create_additional_tab(),
+                tab_id if tab_id >= ID_TAB_BASE => BROWSERS.with(|registry| registry.borrow_mut().select_button(tab_id)),
                 _ => {}
             }
             0
@@ -306,8 +337,7 @@ fn create_main_window() -> Option<HWND> {
         let dark: i32 = 1;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, std::mem::size_of_val(&dark) as u32);
         create_control(hwnd, "STATIC", "PNOIRA", 0, 0, 18, 8, 72);
-        let tab_title = create_control(hwnd, "STATIC", "New Tab", 0, 0, 106, 5, 218);
-        TAB_TITLE_HWND.store(tab_title as isize, Ordering::Relaxed);
+        MAIN_HWND.store(hwnd as isize, Ordering::Relaxed);
         create_control(hwnd, "BUTTON", "‹", BS_PUSHBUTTON as u32, ID_BACK, 12, TABBAR_HEIGHT + 10, 34);
         create_control(hwnd, "BUTTON", "›", BS_PUSHBUTTON as u32, ID_FORWARD, 50, TABBAR_HEIGHT + 10, 34);
         create_control(hwnd, "BUTTON", "↻", BS_PUSHBUTTON as u32, ID_RELOAD, 88, TABBAR_HEIGHT + 10, 34);
@@ -318,7 +348,8 @@ fn create_main_window() -> Option<HWND> {
             let _ = SetWindowTheme(control, theme.as_ptr(), null());
         }
         create_control(hwnd, "BUTTON", "Go", BS_PUSHBUTTON as u32, ID_GO, 980, TABBAR_HEIGHT + 10, 54);
-        create_control(hwnd, "BUTTON", "+", BS_PUSHBUTTON as u32, ID_NEW_TAB, 336, 5, 30);
+        let plus = create_control(hwnd, "BUTTON", "+", BS_PUSHBUTTON as u32, ID_NEW_TAB, 106, 5, 30);
+        PLUS_TAB_HWND.store(plus as isize, Ordering::Relaxed);
 
         let content_class = wide("STATIC");
         let content = CreateWindowExW(
@@ -342,7 +373,12 @@ wrap_life_span_handler! {
                     let mut pending = pending.borrow_mut();
                     if pending.is_empty() { null_mut() } else { pending.remove(0) }
                 });
-                if !host.is_null() { BROWSERS.with(|registry| registry.borrow_mut().insert(browser.clone(), host)); }
+                if !host.is_null() {
+                    let id = NEXT_TAB_BUTTON_ID.fetch_add(1, Ordering::Relaxed) as usize;
+                    let parent = MAIN_HWND.load(Ordering::Relaxed) as HWND;
+                    let button = unsafe { create_control(parent, "BUTTON", "New Tab", BS_PUSHBUTTON as u32, id, 106, 5, 146) };
+                    BROWSERS.with(|registry| registry.borrow_mut().insert(browser.clone(), host, button, id));
+                }
             }
         }
 
@@ -362,13 +398,7 @@ wrap_display_handler! {
 
     impl DisplayHandler {
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
-            let hwnd = TAB_TITLE_HWND.load(Ordering::Relaxed) as HWND;
-            if hwnd.is_null() {
-                return;
-            }
-            let text = title.map(|value| value.to_string()).filter(|value| !value.trim().is_empty()).unwrap_or_else(|| "New Tab".to_owned());
-            let title_wide = wide(&text);
-            unsafe { SetWindowTextW(hwnd, title_wide.as_ptr()); }
+            let _ = (browser, title);
         }
     }
 }
