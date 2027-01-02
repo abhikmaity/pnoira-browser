@@ -398,7 +398,7 @@ wrap_display_handler! {
 
     impl DisplayHandler {
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
-            let _ = (browser, title);
+            let _ = title;
         }
     }
 }
