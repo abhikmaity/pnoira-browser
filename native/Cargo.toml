@@ -4,6 +4,13 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[lib]
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "package"
+path = "src/bin/package.rs"
+
 [dependencies]
 # Exact binding release from the supported CEF 156 extended branch.
 cef = { version = "=156.7.0", features = ["build-util", "sandbox"] }
