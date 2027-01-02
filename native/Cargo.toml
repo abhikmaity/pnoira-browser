@@ -6,4 +6,4 @@ publish = false
 
 [dependencies]
 # Exact binding release from the supported CEF 156 extended branch.
-cef = { version = "=156.7.0+156.0.31", features = ["build-util", "sandbox"] }
+cef = { version = "=156.7.0", features = ["build-util", "sandbox"] }
