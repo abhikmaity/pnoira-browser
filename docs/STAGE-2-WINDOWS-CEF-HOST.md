@@ -50,6 +50,8 @@ GitHub Actions run [#14](https://github.com/abhikmaity/pnoira-browser/actions/ru
 
 Artifact: `pnoira-windows-x64-cef-smoke` (196,092,432 bytes; expires 2027-01-09). SHA-256: `14f85a1a4d1c310a2c94d69c2315d7dbe52e1cf14b128b288bf825ebf64cdccb`.
 
-### Remaining acceptance check — local visual run
+### Local visual run — confirmed
 
-The CI smoke test proves that the bootstrap process remained alive for ten seconds. It does not prove that a visible browser window appeared or that the HTTPS page rendered. Stage 2 is therefore **automated checks passed; local visual confirmation pending**. Do not mark the stage fully complete until a user runs the artifact on Windows and confirms the window and page.
+The user launched `pnoira.exe` from the extracted CI artifact on Windows 11 and supplied a screenshot showing the visible browser window and the `example.com` page rendered. Stage 2's automated and local visual checks are therefore complete.
+
+The screenshot also showed CEF's default Chromium browser chrome (tabs and omnibox). This is not PNOIRA's intended UI. Stage 3 explicitly switches to CEF Alloy runtime style so PNOIRA can own its navigation interface.
