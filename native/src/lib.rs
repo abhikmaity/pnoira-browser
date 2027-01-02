@@ -1,15 +1,227 @@
-//! Sandboxed Windows CEF host for PNOIRA.
-//!
-//! CEF 156's bootstrap ABI supplies the sandbox context and version info.
-//! Keep the context alive for the entire CEF process startup sequence.
+//! Sandboxed Windows CEF host and first native PNOIRA navigation shell.
 
 use cef::*;
+use std::{cell::RefCell, ffi::c_void, ptr::null_mut, sync::atomic::{AtomicIsize, Ordering}};
+use windows_sys::Win32::{
+    Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
+    Graphics::Gdi::COLOR_WINDOW,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW,
+        GetWindow, LoadCursorW, MoveWindow, PostQuitMessage, RegisterClassW, SendMessageW,
+        SetWindowTextW, ShowWindow, TranslateMessage, UpdateWindow, CS_HREDRAW, CS_VREDRAW,
+        CW_USEDEFAULT, GW_CHILD, GW_HWNDNEXT, IDC_ARROW, MSG, SW_SHOW, WNDCLASSW,
+        WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SIZE, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN,
+        WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, ES_AUTOHSCROLL,
+        BS_PUSHBUTTON,
+    },
+};
+
+const ID_BACK: usize = 1001;
+const ID_FORWARD: usize = 1002;
+const ID_RELOAD: usize = 1003;
+const ID_ADDRESS: usize = 1004;
+const ID_GO: usize = 1005;
+const TOOLBAR_HEIGHT: i32 = 54;
+
+static CONTENT_HWND: AtomicIsize = AtomicIsize::new(0);
+static ADDRESS_HWND: AtomicIsize = AtomicIsize::new(0);
+
+thread_local! {
+    static ACTIVE_BROWSER: RefCell<Option<Browser>> = const { RefCell::new(None) };
+}
+
+fn wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(Some(0)).collect()
+}
+
+fn navigate_to_input(input: &str) -> String {
+    let value = input.trim();
+    if value.is_empty() {
+        return "https://www.google.com/".to_owned();
+    }
+    if value.contains("://") || value.starts_with("localhost") || value.starts_with("127.0.0.1") {
+        return value.to_owned();
+    }
+    if !value.contains(char::is_whitespace) && value.contains('.') {
+        return format!("https://{value}");
+    }
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    format!("https://www.google.com/search?q={encoded}")
+}
+
+fn navigate_from_address() {
+    let address = ADDRESS_HWND.load(Ordering::Relaxed) as HWND;
+    if address.is_null() {
+        return;
+    }
+    let mut buffer = [0u16; 4096];
+    let length = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW(address, buffer.as_mut_ptr(), buffer.len() as i32) };
+    if length <= 0 {
+        return;
+    }
+    let input = String::from_utf16_lossy(&buffer[..length as usize]);
+    let url = CefString::from(navigate_to_input(&input));
+    ACTIVE_BROWSER.with(|slot| {
+        if let Some(browser) = slot.borrow().as_ref() {
+            if let Some(frame) = browser.main_frame() {
+                frame.load_url(Some(&url));
+            }
+        }
+    });
+}
+
+unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_COMMAND => {
+            let id = (wparam & 0xffff) as usize;
+            match id {
+                ID_BACK => ACTIVE_BROWSER.with(|slot| {
+                    if let Some(browser) = slot.borrow().as_ref() {
+                        if browser.can_go_back() != 0 { browser.go_back(); }
+                    }
+                }),
+                ID_FORWARD => ACTIVE_BROWSER.with(|slot| {
+                    if let Some(browser) = slot.borrow().as_ref() {
+                        if browser.can_go_forward() != 0 { browser.go_forward(); }
+                    }
+                }),
+                ID_RELOAD => ACTIVE_BROWSER.with(|slot| {
+                    if let Some(browser) = slot.borrow().as_ref() {
+                        if browser.is_loading() != 0 { browser.stop_load(); } else { browser.reload(); }
+                    }
+                }),
+                ID_GO => navigate_from_address(),
+                _ => {}
+            }
+            0
+        }
+        WM_SIZE => {
+            let width = (lparam as u32 & 0xffff) as i32;
+            let height = ((lparam as u32 >> 16) & 0xffff) as i32;
+            let address = ADDRESS_HWND.load(Ordering::Relaxed) as HWND;
+            let content = CONTENT_HWND.load(Ordering::Relaxed) as HWND;
+            if !address.is_null() {
+                MoveWindow(address, 132, 12, (width - 222).max(180), 30, 1);
+            }
+            if !content.is_null() {
+                MoveWindow(content, 0, TOOLBAR_HEIGHT, width, (height - TOOLBAR_HEIGHT).max(1), 1);
+                let child = GetWindow(content, GW_CHILD);
+                if !child.is_null() {
+                    let mut rect = std::mem::zeroed();
+                    if GetClientRect(content, &mut rect) != 0 {
+                        MoveWindow(child, 0, 0, rect.right - rect.left, rect.bottom - rect.top, 1);
+                    }
+                }
+            }
+            0
+        }
+        WM_CLOSE => {
+            ACTIVE_BROWSER.with(|slot| {
+                if let Some(browser) = slot.borrow().as_ref() {
+                    if let Some(host) = browser.host() { host.close_browser(1); }
+                }
+            });
+            DefWindowProcW(hwnd, message, wparam, lparam)
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(hwnd, message, wparam, lparam),
+    }
+}
+
+unsafe fn create_control(parent: HWND, class: &str, label: &str, style: u32, id: usize, x: i32, y: i32, width: i32) -> HWND {
+    let class = wide(class);
+    let label = wide(label);
+    CreateWindowExW(
+        0,
+        class.as_ptr(),
+        label.as_ptr(),
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
+        x, y, width, 30,
+        parent,
+        id as *mut c_void,
+        GetModuleHandleW(null_mut()),
+        null_mut(),
+    )
+}
+
+fn create_main_window() -> Option<HWND> {
+    unsafe {
+        let instance = GetModuleHandleW(null_mut());
+        let class_name = wide("PNOIRA_NATIVE_WINDOW");
+        let window_title = wide("PNOIRA Browser");
+        let class = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(window_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: null_mut(),
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            hbrBackground: (COLOR_WINDOW + 1) as _,
+            lpszMenuName: null(),
+            lpszClassName: class_name.as_ptr(),
+        };
+        if RegisterClassW(&class) == 0 {
+            return None;
+        }
+        let hwnd = CreateWindowExW(
+            0, class_name.as_ptr(), window_title.as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            CW_USEDEFAULT, CW_USEDEFAULT, 1180, 780,
+            null_mut(), null_mut(), instance, null_mut(),
+        );
+        if hwnd.is_null() {
+            return None;
+        }
+
+        create_control(hwnd, "BUTTON", "‹", BS_PUSHBUTTON, ID_BACK, 10, 12, 34);
+        create_control(hwnd, "BUTTON", "›", BS_PUSHBUTTON, ID_FORWARD, 48, 12, 34);
+        create_control(hwnd, "BUTTON", "↻", BS_PUSHBUTTON, ID_RELOAD, 86, 12, 34);
+        let address = create_control(hwnd, "EDIT", "", WS_BORDER | ES_AUTOHSCROLL, ID_ADDRESS, 132, 12, 820);
+        ADDRESS_HWND.store(address as isize, Ordering::Relaxed);
+        create_control(hwnd, "BUTTON", "Go", BS_PUSHBUTTON, ID_GO, 960, 12, 54);
+
+        let content_class = wide("STATIC");
+        let content = CreateWindowExW(
+            0, content_class.as_ptr(), wide("").as_ptr(),
+            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            0, TOOLBAR_HEIGHT, 1180, 726, hwnd, null_mut(), instance, null_mut(),
+        );
+        CONTENT_HWND.store(content as isize, Ordering::Relaxed);
+        ShowWindow(hwnd, SW_SHOW);
+        UpdateWindow(hwnd);
+        Some(content)
+    }
+}
 
 wrap_life_span_handler! {
     struct PnoiraLifeSpanHandler;
 
     impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if let Some(browser) = browser {
+                ACTIVE_BROWSER.with(|slot| *slot.borrow_mut() = Some(browser.clone()));
+            }
+        }
+
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            ACTIVE_BROWSER.with(|slot| *slot.borrow_mut() = None);
             quit_message_loop();
         }
     }
@@ -30,17 +242,21 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
+            let Some(content_hwnd) = create_main_window() else {
+                quit_message_loop();
+                return;
+            };
             let window_info = WindowInfo {
-                // CEF DEFAULT uses Chromium browser chrome. PNOIRA owns its
-                // navigation UI, so use the Alloy runtime style instead.
                 runtime_style: RuntimeStyle::ALLOY,
                 ..Default::default()
             }
-            .set_as_popup(Default::default(), "PNOIRA Browser");
+            .set_as_child(
+                content_hwnd as _,
+                &Rect { x: 0, y: 0, width: 1180, height: 726 },
+            );
             let browser_settings = BrowserSettings::default();
             let start_url = CefString::from("https://example.com/");
             let mut client = PnoiraClient::new();
-
             let created = browser_host_create_browser(
                 Some(&window_info),
                 Some(&mut client),
@@ -68,43 +284,22 @@ wrap_app! {
 
 fn run_cef(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> i32 {
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
-
     let main_args = MainArgs { instance };
     let args = args::Args::from(main_args);
-    let Some(_command_line) = args.as_cmd_line() else {
-        return 10;
-    };
-
-    // The same bootstrap executable is used for browser and child processes.
+    let Some(_command_line) = args.as_cmd_line() else { return 10; };
     let process_result = execute_process(Some(args.as_main_args()), None, sandbox_info);
-    if process_result >= 0 {
-        return process_result;
-    }
+    if process_result >= 0 { return process_result; }
 
     let mut app = PnoiraApp::new();
-    let settings = Settings {
-        no_sandbox: 0,
-        ..Default::default()
-    };
-
-    if initialize(
-        Some(args.as_main_args()),
-        Some(&settings),
-        Some(&mut app),
-        sandbox_info,
-    ) != 1
-    {
+    let settings = Settings { no_sandbox: 0, ..Default::default() };
+    if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox_info) != 1 {
         return 11;
     }
-
     run_message_loop();
     shutdown();
     0
 }
 
-/// CEF 156's official Windows bootstrap ABI has five parameters. Some older
-/// Rust examples omit the final version-info pointer; PNOIRA follows the
-/// header shipped with the pinned CEF generation.
 #[cfg(target_os = "windows")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn RunWinMain(
@@ -112,12 +307,9 @@ pub unsafe extern "C" fn RunWinMain(
     _command_line: *mut u16,
     _command_show: i32,
     sandbox_info: *mut u8,
-    _version_info: *mut std::ffi::c_void,
+    _version_info: *mut c_void,
 ) -> i32 {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_cef(instance, sandbox_info)
-    }))
-    .unwrap_or(12)
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_cef(instance, sandbox_info))).unwrap_or(12)
 }
 
 #[cfg(not(target_os = "windows"))]
