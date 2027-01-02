@@ -1,7 +1,7 @@
 //! Sandboxed Windows CEF host and first native PNOIRA navigation shell.
 
 use cef::*;
-use std::{cell::RefCell, ffi::c_void, ptr::null_mut, sync::atomic::{AtomicIsize, Ordering}};
+use std::{cell::RefCell, ffi::c_void, ptr::{null, null_mut}, sync::atomic::{AtomicIsize, Ordering}};
 use windows_sys::Win32::{
     Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
     Graphics::Gdi::COLOR_WINDOW,
