@@ -9,7 +9,7 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW,
         GetWindow, LoadCursorW, MoveWindow, PostQuitMessage, RegisterClassW, SendMessageW,
-        SetWindowTextW, ShowWindow, TranslateMessage, UpdateWindow, CS_HREDRAW, CS_VREDRAW,
+        SetWindowTextW, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
         CW_USEDEFAULT, GW_CHILD, GW_HWNDNEXT, IDC_ARROW, MSG, SW_SHOW, WNDCLASSW,
         WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SIZE, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN,
         WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, ES_AUTOHSCROLL,
@@ -68,7 +68,8 @@ fn navigate_from_address() {
         return;
     }
     let input = String::from_utf16_lossy(&buffer[..length as usize]);
-    let url = CefString::from(navigate_to_input(&input));
+    let url_utf8 = CefStringUtf8::from(navigate_to_input(&input).as_str());
+    let url = CefString::from(&url_utf8);
     ACTIVE_BROWSER.with(|slot| {
         if let Some(browser) = slot.borrow().as_ref() {
             if let Some(frame) = browser.main_frame() {
@@ -190,12 +191,12 @@ fn create_main_window() -> Option<HWND> {
             return None;
         }
 
-        create_control(hwnd, "BUTTON", "‹", BS_PUSHBUTTON, ID_BACK, 10, 12, 34);
-        create_control(hwnd, "BUTTON", "›", BS_PUSHBUTTON, ID_FORWARD, 48, 12, 34);
-        create_control(hwnd, "BUTTON", "↻", BS_PUSHBUTTON, ID_RELOAD, 86, 12, 34);
-        let address = create_control(hwnd, "EDIT", "", WS_BORDER | ES_AUTOHSCROLL, ID_ADDRESS, 132, 12, 820);
+        create_control(hwnd, "BUTTON", "‹", BS_PUSHBUTTON as u32, ID_BACK, 10, 12, 34);
+        create_control(hwnd, "BUTTON", "›", BS_PUSHBUTTON as u32, ID_FORWARD, 48, 12, 34);
+        create_control(hwnd, "BUTTON", "↻", BS_PUSHBUTTON as u32, ID_RELOAD, 86, 12, 34);
+        let address = create_control(hwnd, "EDIT", "", WS_BORDER | ES_AUTOHSCROLL as u32, ID_ADDRESS, 132, 12, 820);
         ADDRESS_HWND.store(address as isize, Ordering::Relaxed);
-        create_control(hwnd, "BUTTON", "Go", BS_PUSHBUTTON, ID_GO, 960, 12, 54);
+        create_control(hwnd, "BUTTON", "Go", BS_PUSHBUTTON as u32, ID_GO, 960, 12, 54);
 
         let content_class = wide("STATIC");
         let content = CreateWindowExW(
@@ -205,7 +206,6 @@ fn create_main_window() -> Option<HWND> {
         );
         CONTENT_HWND.store(content as isize, Ordering::Relaxed);
         ShowWindow(hwnd, SW_SHOW);
-        UpdateWindow(hwnd);
         Some(content)
     }
 }
@@ -251,7 +251,7 @@ wrap_browser_process_handler! {
                 ..Default::default()
             }
             .set_as_child(
-                content_hwnd as _,
+                std::mem::transmute(content_hwnd),
                 &Rect { x: 0, y: 0, width: 1180, height: 726 },
             );
             let browser_settings = BrowserSettings::default();
