@@ -66,16 +66,12 @@ fn run_cef(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> i32 {
 
     let main_args = MainArgs { instance };
     let args = args::Args::from(main_args);
-    let Some(command_line) = args.as_cmd_line() else {
+    let Some(_command_line) = args.as_cmd_line() else {
         return 10;
     };
 
     // The same bootstrap executable is used for browser and child processes.
-    let process_result = execute_process(
-        Some(args.as_main_args()),
-        None,
-        sandbox_info,
-    );
+    let process_result = execute_process(Some(args.as_main_args()), None, sandbox_info);
     if process_result >= 0 {
         return process_result;
     }
