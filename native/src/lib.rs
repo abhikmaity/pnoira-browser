@@ -27,6 +27,7 @@ const ID_ADDRESS: usize = 1004;
 const ID_GO: usize = 1005;
 const ID_NEW_TAB: usize = 1006;
 const ID_TAB_BASE: usize = 2000;
+const ID_CLOSE_BASE: usize = 3000;
 const TABBAR_HEIGHT: i32 = 38;
 const TOOLBAR_HEIGHT: i32 = 54;
 const CONTENT_TOP: i32 = TABBAR_HEIGHT + TOOLBAR_HEIGHT;
@@ -52,6 +53,8 @@ struct BrowserEntry {
     host: HWND,
     button: HWND,
     button_id: usize,
+    close_button: HWND,
+    close_id: usize,
 }
 
 #[derive(Default)]
@@ -61,9 +64,9 @@ struct BrowserRegistry {
 }
 
 impl BrowserRegistry {
-    fn insert(&mut self, browser: Browser, host: HWND, button: HWND, button_id: usize) {
+    fn insert(&mut self, browser: Browser, host: HWND, button: HWND, button_id: usize, close_button: HWND, close_id: usize) {
         for entry in &self.entries { unsafe { ShowWindow(entry.host, 0); } }
-        self.entries.push(BrowserEntry { browser, host, button, button_id });
+        self.entries.push(BrowserEntry { browser, host, button, button_id, close_button, close_id });
         self.selected = self.entries.len().saturating_sub(1);
         unsafe { ShowWindow(host, SW_SHOW); }
         self.layout_buttons();
@@ -80,11 +83,26 @@ impl BrowserRegistry {
 
     fn layout_buttons(&self) {
         for (index, entry) in self.entries.iter().enumerate() {
-            unsafe { MoveWindow(entry.button, 106 + index as i32 * 154, 5, 146, 28, 1); }
+            unsafe {
+                MoveWindow(entry.button, 106 + index as i32 * 154, 5, 118, 28, 1);
+                MoveWindow(entry.close_button, 226 + index as i32 * 154, 5, 30, 28, 1);
+            }
         }
         let plus = PLUS_TAB_HWND.load(Ordering::Relaxed) as HWND;
         if !plus.is_null() {
             unsafe { MoveWindow(plus, 106 + self.entries.len() as i32 * 154, 5, 30, 28, 1); }
+        }
+    }
+
+    fn browser_for_close(&self, close_id: usize) -> Option<Browser> {
+        self.entries.iter().find(|entry| entry.close_id == close_id).map(|entry| entry.browser.clone())
+    }
+
+    fn update_title(&self, browser: &mut Browser, title: &str) {
+        if let Some(entry) = self.entries.iter().find(|entry| entry.browser.is_same(Some(browser)) != 0) {
+            let label = if title.trim().is_empty() { "New Tab" } else { title };
+            let text = wide(label);
+            unsafe { SetWindowTextW(entry.button, text.as_ptr()); }
         }
     }
 
@@ -104,6 +122,7 @@ impl BrowserRegistry {
         unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(removed.host);
             windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(removed.button);
+            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(removed.close_button);
         }
         if self.entries.is_empty() { self.selected = 0; true } else {
             if index < self.selected { self.selected -= 1; }
@@ -224,7 +243,11 @@ unsafe extern "system" fn window_proc(
                 }),
                 ID_GO => navigate_from_address(),
                 ID_NEW_TAB => create_additional_tab(),
-                tab_id if tab_id >= ID_TAB_BASE => BROWSERS.with(|registry| registry.borrow_mut().select_button(tab_id)),
+                tab_id if (ID_TAB_BASE..ID_CLOSE_BASE).contains(&tab_id) => BROWSERS.with(|registry| registry.borrow_mut().select_button(tab_id)),
+                tab_id if tab_id >= ID_CLOSE_BASE => {
+                    let browser = BROWSERS.with(|registry| registry.borrow().browser_for_close(tab_id));
+                    if let Some(browser) = browser { if let Some(host) = browser.host() { host.close_browser(1); } }
+                },
                 _ => {}
             }
             0
@@ -376,8 +399,10 @@ wrap_life_span_handler! {
                 if !host.is_null() {
                     let id = NEXT_TAB_BUTTON_ID.fetch_add(1, Ordering::Relaxed) as usize;
                     let parent = MAIN_HWND.load(Ordering::Relaxed) as HWND;
-                    let button = unsafe { create_control(parent, "BUTTON", "New Tab", BS_PUSHBUTTON as u32, id, 106, 5, 146) };
-                    BROWSERS.with(|registry| registry.borrow_mut().insert(browser.clone(), host, button, id));
+                    let close_id = ID_CLOSE_BASE + (id - ID_TAB_BASE);
+                    let button = unsafe { create_control(parent, "BUTTON", "New Tab", BS_PUSHBUTTON as u32, id, 106, 5, 118) };
+                    let close_button = unsafe { create_control(parent, "BUTTON", "×", BS_PUSHBUTTON as u32, close_id, 226, 5, 30) };
+                    BROWSERS.with(|registry| registry.borrow_mut().insert(browser.clone(), host, button, id, close_button, close_id));
                 }
             }
         }
@@ -397,8 +422,10 @@ wrap_display_handler! {
     struct PnoiraDisplayHandler;
 
     impl DisplayHandler {
-        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
-            let _ = title;
+        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if let (Some(browser), Some(title)) = (browser, title) {
+                BROWSERS.with(|registry| registry.borrow().update_title(browser, &title.to_string()));
+            }
         }
     }
 }
