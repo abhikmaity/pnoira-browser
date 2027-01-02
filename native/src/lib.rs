@@ -42,8 +42,42 @@ static CONTENT_HWND: AtomicIsize = AtomicIsize::new(0);
 static ADDRESS_HWND: AtomicIsize = AtomicIsize::new(0);
 static TAB_TITLE_HWND: AtomicIsize = AtomicIsize::new(0);
 
+#[derive(Default)]
+struct BrowserRegistry {
+    browsers: Vec<Browser>,
+    selected: usize,
+}
+
+impl BrowserRegistry {
+    fn insert(&mut self, browser: Browser) {
+        self.browsers.push(browser);
+        self.selected = self.browsers.len().saturating_sub(1);
+    }
+
+    fn selected(&self) -> Option<Browser> {
+        self.browsers.get(self.selected).cloned()
+    }
+
+    fn remove(&mut self, browser: &mut Browser) -> bool {
+        let Some(index) = self.browsers.iter().position(|item| item.is_same(Some(browser)) != 0) else {
+            return self.browsers.is_empty();
+        };
+        self.browsers.remove(index);
+        if self.browsers.is_empty() {
+            self.selected = 0;
+            true
+        } else {
+            if index < self.selected { self.selected -= 1; }
+            else if self.selected >= self.browsers.len() { self.selected = self.browsers.len() - 1; }
+            false
+        }
+    }
+
+    fn all(&self) -> Vec<Browser> { self.browsers.clone() }
+}
+
 thread_local! {
-    static ACTIVE_BROWSER: RefCell<Option<Browser>> = const { RefCell::new(None) };
+    static BROWSERS: RefCell<BrowserRegistry> = RefCell::new(BrowserRegistry::default());
 }
 
 fn wide(value: &str) -> Vec<u16> {
@@ -85,8 +119,8 @@ fn navigate_from_address() {
     let input = String::from_utf16_lossy(&buffer[..length as usize]);
     let url_utf8 = CefStringUtf8::from(navigate_to_input(&input).as_str());
     let url = CefString::from(&url_utf8);
-    ACTIVE_BROWSER.with(|slot| {
-        if let Some(browser) = slot.borrow().as_ref() {
+    BROWSERS.with(|registry| {
+        if let Some(browser) = registry.borrow().selected() {
             if let Some(frame) = browser.main_frame() {
                 frame.load_url(Some(&url));
             }
@@ -104,18 +138,18 @@ unsafe extern "system" fn window_proc(
         WM_COMMAND => {
             let id = (wparam & 0xffff) as usize;
             match id {
-                ID_BACK => ACTIVE_BROWSER.with(|slot| {
-                    if let Some(browser) = slot.borrow().as_ref() {
+                ID_BACK => BROWSERS.with(|registry| {
+                    if let Some(browser) = registry.borrow().selected() {
                         if browser.can_go_back() != 0 { browser.go_back(); }
                     }
                 }),
-                ID_FORWARD => ACTIVE_BROWSER.with(|slot| {
-                    if let Some(browser) = slot.borrow().as_ref() {
+                ID_FORWARD => BROWSERS.with(|registry| {
+                    if let Some(browser) = registry.borrow().selected() {
                         if browser.can_go_forward() != 0 { browser.go_forward(); }
                     }
                 }),
-                ID_RELOAD => ACTIVE_BROWSER.with(|slot| {
-                    if let Some(browser) = slot.borrow().as_ref() {
+                ID_RELOAD => BROWSERS.with(|registry| {
+                    if let Some(browser) = registry.borrow().selected() {
                         if browser.is_loading() != 0 { browser.stop_load(); } else { browser.reload(); }
                     }
                 }),
@@ -145,11 +179,10 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_CLOSE => {
-            ACTIVE_BROWSER.with(|slot| {
-                if let Some(browser) = slot.borrow().as_ref() {
-                    if let Some(host) = browser.host() { host.close_browser(1); }
-                }
-            });
+            let browsers = BROWSERS.with(|registry| registry.borrow().all());
+            for browser in browsers {
+                if let Some(host) = browser.host() { host.close_browser(1); }
+            }
             DefWindowProcW(hwnd, message, wparam, lparam)
         }
         WM_DESTROY => {
@@ -258,13 +291,17 @@ wrap_life_span_handler! {
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if let Some(browser) = browser {
-                ACTIVE_BROWSER.with(|slot| *slot.borrow_mut() = Some(browser.clone()));
+                BROWSERS.with(|registry| registry.borrow_mut().insert(browser.clone()));
             }
         }
 
-        fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            ACTIVE_BROWSER.with(|slot| *slot.borrow_mut() = None);
-            quit_message_loop();
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            let all_closed = if let Some(browser) = browser {
+                BROWSERS.with(|registry| registry.borrow_mut().remove(browser))
+            } else {
+                BROWSERS.with(|registry| registry.borrow().browsers.is_empty())
+            };
+            if all_closed { quit_message_loop(); }
         }
     }
 }
