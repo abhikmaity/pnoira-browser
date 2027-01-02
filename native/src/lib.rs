@@ -107,7 +107,7 @@ pub unsafe extern "C" fn RunWinMain(
     _command_line: *mut u16,
     _command_show: i32,
     sandbox_info: *mut u8,
-    _version_info: *mut sys::cef_version_info_t,
+    _version_info: *mut std::ffi::c_void,
 ) -> i32 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_cef(instance, sandbox_info)
