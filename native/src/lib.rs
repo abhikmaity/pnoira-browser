@@ -1,5 +1,7 @@
 //! Sandboxed Windows CEF host and first native PNOIRA navigation shell.
 
+mod tabs;
+
 use cef::*;
 use std::{cell::RefCell, ffi::c_void, ptr::{null, null_mut}, sync::atomic::{AtomicIsize, Ordering}};
 use windows_sys::Win32::{
